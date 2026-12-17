@@ -2,737 +2,307 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>LAN Chat</title>
   <script src="/socket.io/socket.io.js"></script>
   <style>
-    * {
-      margin: 0;
-      padding: 0;
-      box-sizing: border-box;
+    :root {
+      color-scheme: light dark;
+      --accent: #5a67d8; --bg: #f5f5f7; --card: #fff; --text: #1d1d26; --muted: #6b6b78; --line: #dddde4;
     }
-
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #15151b; --card: #24242d; --text: #ececf1; --muted: #a0a0ae; --line: #3a3a46; }
+    }
+    * { margin: 0; box-sizing: border-box; }
+    [hidden] { display: none !important; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-      height: 100vh;
-      height: 100dvh;
-      overflow: hidden;
-      position: fixed;
-      width: 100%;
+      height: 100vh; height: 100dvh; display: flex; flex-direction: column;
+      font: 15px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--text);
     }
+    button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-    .container {
-      background: white;
-      width: 100%;
-      height: 100vh;
-      height: 100dvh;
-      display: flex;
-      flex-direction: column;
-    }
+    header { padding: 10px 16px; background: var(--accent); color: #fff; }
+    h1 { font-size: 18px; }
+    header p { font-size: 13px; }
+    #name { padding: 0; text-decoration: underline dotted; text-underline-offset: 3px; }
+    #name:focus-visible { outline-color: #fff; }
 
-    .header {
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-      color: white;
-      padding: 12px 16px;
-      flex-shrink: 0;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
-    }
+    #messages { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    .system { text-align: center; color: var(--muted); font-size: 12px; }
+    .message { align-self: flex-start; max-width: min(85%, 640px); padding: 8px 12px; border-radius: 12px; background: var(--card); }
+    .message.own { align-self: flex-end; background: var(--accent); color: #fff; }
+    .meta { font-size: 12px; opacity: .8; }
+    .text { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .message a { color: inherit; }
+    .message img, .message video { display: block; max-width: 100%; max-height: 300px; margin: 4px 0; border-radius: 8px; }
+    .message img { cursor: zoom-in; }
+    .message audio { display: block; width: 260px; max-width: 100%; margin: 4px 0; }
+    .file { overflow-wrap: anywhere; }
 
-    .header h1 {
-      font-size: 18px;
-      font-weight: 600;
-    }
+    #typing { min-height: 22px; padding: 0 16px; font-size: 12px; color: var(--muted); }
+    #uploads { max-height: 30vh; overflow-y: auto; padding: 0 12px; }
+    .upload { display: grid; grid-template-columns: 1fr auto auto; gap: 2px 8px; align-items: center; padding: 6px 0; font-size: 13px; }
+    .upload span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .upload .status { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .upload progress { grid-column: 1 / -1; width: 100%; height: 6px; accent-color: var(--accent); }
 
-    .user-info {
-      font-size: 12px;
-      margin-top: 4px;
-      opacity: 0.9;
-    }
+    form { display: flex; gap: 8px; align-items: flex-end; padding: 10px 12px max(10px, env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); }
+    form button { flex: none; width: 40px; height: 40px; border-radius: 50%; font-size: 18px; background: var(--bg); }
+    #send { background: var(--accent); color: #fff; }
+    #mic.recording { background: #d32f2f; }
+    textarea { flex: 1; min-width: 0; max-height: 120px; padding: 8px 14px; resize: none; font: inherit; font-size: 16px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 20px; }
 
-    .messages {
-      flex: 1;
-      overflow-y: auto;
-      padding: 16px;
-      background: #f7f7f7;
-      -webkit-overflow-scrolling: touch;
-    }
-
-    .message {
-      margin-bottom: 16px;
-      animation: slideIn 0.3s ease;
-      display: flex;
-      flex-direction: column;
-    }
-
-    @keyframes slideIn {
-      from {
-        opacity: 0;
-        transform: translateY(10px);
-      }
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
-    }
-
-    .message-content {
-      background: white;
-      padding: 10px 14px;
-      border-radius: 12px;
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
-      max-width: 85%;
-      word-wrap: break-word;
-    }
-
-    .message.own {
-      align-items: flex-end;
-    }
-
-    .message.own .message-content {
-      background: #667eea;
-      color: white;
-    }
-
-    .message-header {
-      display: flex;
-      justify-content: space-between;
-      margin-bottom: 4px;
-      font-size: 11px;
-      gap: 8px;
-    }
-
-    .username {
-      font-weight: 600;
-      color: #667eea;
-    }
-
-    .message.own .username {
-      color: rgba(255, 255, 255, 0.9);
-    }
-
-    .timestamp {
-      color: #999;
-      font-size: 10px;
-      white-space: nowrap;
-    }
-
-    .message.own .timestamp {
-      color: rgba(255, 255, 255, 0.7);
-    }
-
-    .message-text {
-      word-wrap: break-word;
-      line-height: 1.4;
-    }
-
-    .message-image {
-      max-width: 100%;
-      max-height: 300px;
-      border-radius: 8px;
-      margin-top: 4px;
-      cursor: pointer;
-      object-fit: cover;
-    }
-
-    .message-voice {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-top: 4px;
-    }
-
-    .voice-btn {
-      background: rgba(102, 126, 234, 0.2);
-      border: none;
-      width: 32px;
-      height: 32px;
-      border-radius: 50%;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-
-    .message.own .voice-btn {
-      background: rgba(255, 255, 255, 0.3);
-    }
-
-    .voice-duration {
-      font-size: 12px;
-    }
-
-    .message-file {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      padding: 8px;
-      background: rgba(102, 126, 234, 0.1);
-      border-radius: 8px;
-      margin-top: 4px;
-      cursor: pointer;
-    }
-
-    .message.own .message-file {
-      background: rgba(255, 255, 255, 0.2);
-    }
-
-    .file-icon {
-      font-size: 24px;
-    }
-
-    .file-info {
-      flex: 1;
-      min-width: 0;
-    }
-
-    .file-name {
-      font-size: 13px;
-      font-weight: 500;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .file-size {
-      font-size: 11px;
-      opacity: 0.7;
-    }
-
-    .system-message {
-      text-align: center;
-      color: #999;
-      font-size: 12px;
-      margin: 12px 0;
-    }
-
-    .typing-indicator {
-      color: #667eea;
-      font-size: 12px;
-      font-style: italic;
-      padding: 4px 16px;
-      min-height: 20px;
-      flex-shrink: 0;
-    }
-
-    .input-area {
-      padding: 12px;
-      background: white;
-      border-top: 1px solid #e0e0e0;
-      flex-shrink: 0;
-      padding-bottom: max(12px, env(safe-area-inset-bottom));
-    }
-
-    .input-container {
-      display: flex;
-      gap: 8px;
-      align-items: flex-end;
-    }
-
-    .input-tools {
-      display: flex;
-      gap: 4px;
-      flex-shrink: 0;
-    }
-
-    .tool-btn {
-      width: 36px;
-      height: 36px;
-      border: none;
-      background: #f0f0f0;
-      border-radius: 8px;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 18px;
-      transition: background 0.2s;
-    }
-
-    .tool-btn:active {
-      background: #e0e0e0;
-    }
-
-    .tool-btn.recording {
-      background: #ff4444;
-      color: white;
-      animation: pulse 1s infinite;
-    }
-
-    @keyframes pulse {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.7; }
-    }
-
-    #messageInput {
-      flex: 1;
-      padding: 10px 14px;
-      border: 2px solid #e0e0e0;
-      border-radius: 20px;
-      font-size: 14px;
-      outline: none;
-      resize: none;
-      max-height: 100px;
-      overflow-y: auto;
-      font-family: inherit;
-    }
-
-    #messageInput:focus {
-      border-color: #667eea;
-    }
-
-    #sendButton {
-      width: 36px;
-      height: 36px;
-      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-      color: white;
-      border: none;
-      border-radius: 50%;
-      font-size: 18px;
-      cursor: pointer;
-      flex-shrink: 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      transition: transform 0.2s;
-    }
-
-    #sendButton:active {
-      transform: scale(0.95);
-    }
-
-    .hidden {
-      display: none !important;
-    }
-
-    .image-preview {
-      position: fixed;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      background: rgba(0, 0, 0, 0.9);
-      z-index: 1000;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 20px;
-    }
-
-    .image-preview img {
-      max-width: 100%;
-      max-height: 100%;
-      object-fit: contain;
-    }
-
-    .close-preview {
-      position: absolute;
-      top: 20px;
-      right: 20px;
-      background: white;
-      border: none;
-      width: 40px;
-      height: 40px;
-      border-radius: 50%;
-      font-size: 24px;
-      cursor: pointer;
-    }
-
-    ::-webkit-scrollbar {
-      width: 6px;
-    }
-
-    ::-webkit-scrollbar-track {
-      background: #f1f1f1;
-    }
-
-    ::-webkit-scrollbar-thumb {
-      background: #667eea;
-      border-radius: 3px;
-    }
+    #drop { position: fixed; inset: 0; display: grid; place-items: center; background: rgb(90 103 216 / .92); color: #fff; font-size: 22px; text-align: center; }
+    #drop p { pointer-events: none; padding: 40px; border: 3px dashed; border-radius: 16px; }
+    dialog { margin: auto; padding: 0; border: 0; background: none; }
+    dialog::backdrop { background: rgb(0 0 0 / .88); }
+    dialog img { display: block; max-width: 96vw; max-height: 94vh; max-height: 94dvh; cursor: zoom-out; }
   </style>
 </head>
 <body>
-  <div class="container">
-    <div class="header">
-      <h1>💬 LAN Chat</h1>
-      <div class="user-info">
-        <span id="userDisplay"></span>
-        <span id="userCount"></span>
-      </div>
-    </div>
-    
-    <div class="messages" id="messages"></div>
-    
-    <div class="typing-indicator" id="typingIndicator"></div>
-    
-    <div class="input-area">
-      <div class="input-container">
-        <div class="input-tools">
-          <input type="file" id="imageInput" multiple accept="image/*" class="hidden">
-          <button class="tool-btn" id="imageBtn" title="Send image">📷</button>
-          
-          <input type="file" id="fileInput" multiple class="hidden">
-          <button class="tool-btn" id="fileBtn" title="Send file">📎</button>
-          
-          <button class="tool-btn" id="voiceBtn" title="Voice message">🎤</button>
-        </div>
-        
-        <textarea 
-          id="messageInput" 
-          placeholder="Type a message..." 
-          rows="1"
-        ></textarea>
-        
-        <button id="sendButton">➤</button>
-      </div>
-    </div>
-  </div>
+  <header>
+    <h1>💬 LAN Chat</h1>
+    <p><button id="name" title="Change your name"></button> · <span id="status" role="status">Connecting…</span></p>
+  </header>
+  <main id="messages"></main>
+  <div id="typing"></div>
+  <div id="uploads"></div>
+  <form id="form">
+    <input type="file" id="picker" multiple hidden>
+    <button type="button" id="attach" title="Send photos or files" aria-label="Send photos or files">📎</button>
+    <button type="button" id="mic" title="Record a voice message" aria-label="Record a voice message" hidden>🎤</button>
+    <textarea id="input" rows="1" placeholder="Message" aria-label="Message"></textarea>
+    <button id="send" title="Send" aria-label="Send">➤</button>
+  </form>
+  <div id="drop" hidden><p>Drop files to send</p></div>
+  <dialog id="viewer"><img alt=""></dialog>
 
   <script>
-    const socket = io();
-    const messagesDiv = document.getElementById('messages');
-    const messageInput = document.getElementById('messageInput');
-    const sendButton = document.getElementById('sendButton');
-    const userDisplay = document.getElementById('userDisplay');
-    const userCount = document.getElementById('userCount');
-    const typingIndicator = document.getElementById('typingIndicator');
-    const imageInput = document.getElementById('imageInput');
-    const imageBtn = document.getElementById('imageBtn');
-    const fileInput = document.getElementById('fileInput');
-    const fileBtn = document.getElementById('fileBtn');
-    const voiceBtn = document.getElementById('voiceBtn');
+    const $ = (id) => document.getElementById(id);
+    const el = (tag, props, ...children) => {
+      const node = Object.assign(document.createElement(tag), props);
+      node.append(...children);
+      return node;
+    };
+    const formatSize = (bytes) => {
+      let unit = 0;
+      while (bytes >= 1024 && unit < 4) { bytes /= 1024; unit++; }
+      return `${bytes.toFixed(unit ? 1 : 0)} ${['B', 'KB', 'MB', 'GB', 'TB'][unit]}`;
+    };
+    const formatDuration = (s) => s < 60 ? `${Math.ceil(s)}s` : s < 3600 ? `${Math.ceil(s / 60)}m` : `${(s / 3600).toFixed(1)}h`;
 
-    let username = '';
-    let typingTimeout;
-    const typingUsers = new Set();
-    let mediaRecorder;
-    let audioChunks = [];
-    let recordingStartTime;
+    // --- Identity (kept between visits) ---
+    const device = ['iPhone', 'iPad', 'Android', 'Windows', 'Mac', 'Linux'].find((d) => navigator.userAgent.includes(d)) || 'Device';
+    const random = () => Math.random().toString(36).slice(2);
+    const me = {
+      id: localStorage.chatId ||= random() + random(),
+      name: localStorage.chatName ||= device + Math.floor(Math.random() * 1000),
+    };
+    $('name').textContent = me.name;
+    $('name').onclick = () => {
+      const name = prompt('Your name', me.name)?.trim().slice(0, 40);
+      if (!name || name === me.name) return;
+      $('name').textContent = me.name = localStorage.chatName = name;
+      socket.disconnect().connect();
+    };
 
-    // Get device name
-    function getDeviceName() {
-      const userAgent = navigator.userAgent;
-      let deviceName = 'Unknown Device';
-      
-      if (userAgent.includes('Windows')) deviceName = 'Windows PC';
-      else if (userAgent.includes('Mac')) deviceName = 'Mac';
-      else if (userAgent.includes('Linux')) deviceName = 'Linux PC';
-      else if (userAgent.includes('iPhone')) deviceName = 'iPhone';
-      else if (userAgent.includes('iPad')) deviceName = 'iPad';
-      else if (userAgent.includes('Android')) deviceName = 'Android Phone';
-      
-      return `${deviceName}${Math.floor(Math.random() * 1000)}`;
+    // --- Messages ---
+    const socket = io({ auth: (send) => send(me) });
+    const typing = new Set();
+    let lastId = 0;
+    let maxFileSize = Infinity;
+
+    // Follow new content, unless the reader has scrolled up.
+    let atBottom = true;
+    const list = $('messages');
+    const scrollDown = () => { if (atBottom) list.scrollTop = list.scrollHeight; };
+    list.onscroll = () => { atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80; };
+    new ResizeObserver(scrollDown).observe(list);
+    const add = (node) => { list.append(node); scrollDown(); };
+    const notice = (text) => add(el('div', { className: 'system' }, text));
+
+    const linkify = (text) => text.split(/(https?:\/\/[^\s<>"]+)/).map((part, i) =>
+      i % 2 ? el('a', { href: part, target: '_blank', rel: 'noopener' }, part) : part);
+
+    function renderFile({ id, name, size, type }) {
+      const src = `/files/${id}`;
+      const link = el('a', { className: 'file', href: src, download: name }, `⬇ ${name} (${formatSize(size)})`);
+      const tag = { image: 'img', video: 'video', audio: 'audio' }[type.split('/')[0]];
+      if (!tag) return [link];
+      const media = el(tag, { src, onerror: () => media.remove() }); // unsupported format: the link remains
+      if (tag === 'img') {
+        Object.assign(media, { alt: name, onload: scrollDown, onclick: () => {
+          $('viewer').firstChild.src = src;
+          $('viewer').showModal();
+        } });
+      } else {
+        Object.assign(media, { controls: true, preload: 'metadata', onloadedmetadata: scrollDown });
+      }
+      return [media, link];
+    }
+    $('viewer').onclick = () => $('viewer').close();
+
+    function showMessage({ id, from, user, text, file, time }) {
+      if (id <= lastId) return; // already shown before a reconnect
+      lastId = id;
+      const clock = new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      add(el('div', { className: `message ${from === me.id ? 'own' : ''}` },
+        el('div', { className: 'meta' }, `${user} · ${clock}`),
+        ...(file ? renderFile(file) : [el('div', { className: 'text' }, ...linkify(text))])));
     }
 
-    // Initialize
-    username = getDeviceName();
-    userDisplay.textContent = `You: ${username}`;
-    socket.emit('join', username);
-
-    // Auto-resize textarea
-    messageInput.addEventListener('input', () => {
-      messageInput.style.height = 'auto';
-      messageInput.style.height = messageInput.scrollHeight + 'px';
-      
-      socket.emit('typing', true);
-      clearTimeout(typingTimeout);
-      typingTimeout = setTimeout(() => {
-        socket.emit('typing', false);
-      }, 1000);
+    socket.on('init', (data) => {
+      maxFileSize = data.maxFileSize;
+      data.history.forEach(showMessage);
+    });
+    socket.on('message', showMessage);
+    socket.on('system', ({ text, online }) => {
+      notice(text);
+      $('status').textContent = `${online} online`;
+    });
+    socket.on('typing', ({ user, on }) => {
+      typing[on ? 'add' : 'delete'](user);
+      $('typing').textContent = !typing.size ? '' : typing.size === 1 ? `${[...typing][0]} is typing…` : `${typing.size} people are typing…`;
+    });
+    socket.on('disconnect', () => {
+      $('status').textContent = 'Reconnecting…';
+      typing.clear();
+      $('typing').textContent = '';
     });
 
-    messageInput.addEventListener('paste', (e) => {
-      const items = e.clipboardData?.items;
-      if (!items) return;
-
-      const imageItems = Array.from(items).filter(item => item.type.startsWith('image/'));
-      if (imageItems.length === 0) return; // let normal text paste happen
-
+    // --- Composer ---
+    const input = $('input');
+    let typingTimer;
+    const setTyping = (on) => {
+      if (on !== !!typingTimer) socket.emit('typing', on);
+      clearTimeout(typingTimer);
+      typingTimer = on ? setTimeout(setTyping, 1500, false) : 0;
+    };
+    const resize = () => {
+      input.style.height = 'auto';
+      input.style.height = `${input.scrollHeight + 2}px`;
+    };
+    input.oninput = () => { resize(); setTyping(true); };
+    input.onkeydown = (e) => {
+      // Enter that confirms an IME candidate (Chinese, Japanese…) must not send
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
       e.preventDefault();
-      imageItems.forEach(item => {
-        const file = item.getAsFile();
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (event) => {
-          socket.emit('image message', {
-            imageData: event.target.result
-          });
-        };
-        reader.readAsDataURL(file);
-      });
-    });
+      $('form').requestSubmit();
+    };
+    $('form').onsubmit = (e) => {
+      e.preventDefault();
+      if (!input.value.trim()) return;
+      socket.emit('text', input.value.trim());
+      input.value = '';
+      atBottom = true;
+      resize();
+      setTyping(false);
+      input.focus();
+    };
 
-    // Update typing indicator
-    function updateTypingIndicator() {
-      if (typingUsers.size > 0) {
-        const users = Array.from(typingUsers);
-        if (users.length === 1) {
-          typingIndicator.textContent = `${users[0]} is typing...`;
-        } else {
-          typingIndicator.textContent = `${users.length} people are typing...`;
-        }
-      } else {
-        typingIndicator.textContent = '';
-      }
-    }
+    // --- Uploads: one at a time, each with progress, cancel and retry ---
+    const queue = [];
+    let uploading = false;
 
-    // Send message
-    function sendMessage() {
-      const message = messageInput.value.trim();
-      if (message) {
-        socket.emit('chat message', message);
-        messageInput.value = '';
-        messageInput.style.height = 'auto';
-        socket.emit('typing', false);
-      }
-    }
-
-    sendButton.addEventListener('click', sendMessage);
-    messageInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
-        e.preventDefault();
-        sendMessage();
-      }
-    });
-
-    // Image upload
-    imageBtn.addEventListener('click', () => imageInput.click());
-    imageInput.addEventListener('change', async (e) => {
-      const files = Array.from(e.target.files);
-      files.forEach(file => {
-        const reader = new FileReader();
-        reader.onload = (event) => {
-          socket.emit('image message', {
-            imageData: event.target.result
-          });
-        };
-        reader.readAsDataURL(file);
-      });
-      imageInput.value = '';
-    });
-
-    // File upload
-    fileBtn.addEventListener('click', () => fileInput.click());
-    fileInput.addEventListener('change', async (e) => {
-      const files = Array.from(e.target.files);
+    function sendFiles(files) {
       for (const file of files) {
-        const formData = new FormData();
-        formData.append('file', file);
-
-        try {
-          const response = await fetch('/upload', {
-            method: 'POST',
-            body: formData
-          });
-          const data = await response.json();
-
-          socket.emit('file message', {
-            filename: data.filename,
-            originalName: data.originalName,
-            size: data.size,
-            url: data.url
-          });
-        } catch (error) {
-          console.error('File upload failed:', error);
-        }
+        if (file.size > maxFileSize) { notice(`${file.name} is over the ${formatSize(maxFileSize)} limit`); continue; }
+        const status = el('span', { className: 'status' }, 'Waiting');
+        const retry = el('button', { type: 'button', hidden: true }, 'Retry');
+        const cancel = el('button', { type: 'button', title: 'Cancel', ariaLabel: `Cancel ${file.name}` }, '✕');
+        const bar = el('progress', { max: 1, value: 0 });
+        const row = el('div', { className: 'upload' }, el('span', { title: file.name }, file.name), status,
+          el('span', {}, retry, cancel), bar);
+        const job = { file, status, retry, bar, row };
+        retry.onclick = () => { retry.hidden = true; status.textContent = 'Waiting'; queue.push(job); nextUpload(); };
+        cancel.onclick = () => { job.cancelled = true; job.xhr?.abort(); row.remove(); };
+        $('uploads').append(row);
+        queue.push(job);
       }
-      fileInput.value = '';
-    });
-
-    // Voice recording
-    voiceBtn.addEventListener('click', async () => {
-      if (!mediaRecorder || mediaRecorder.state === 'inactive') {
-        try {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          mediaRecorder = new MediaRecorder(stream);
-          audioChunks = [];
-          
-          mediaRecorder.ondataavailable = (e) => {
-            audioChunks.push(e.data);
-          };
-          
-          mediaRecorder.onstop = async () => {
-            const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
-            const reader = new FileReader();
-            reader.onload = (event) => {
-              const duration = Math.round((Date.now() - recordingStartTime) / 1000);
-              socket.emit('voice message', {
-                audioData: event.target.result,
-                duration
-              });
-            };
-            reader.readAsDataURL(audioBlob);
-            
-            stream.getTracks().forEach(track => track.stop());
-          };
-          
-          recordingStartTime = Date.now();
-          mediaRecorder.start();
-          voiceBtn.classList.add('recording');
-        } catch (error) {
-          console.error('Cannot access microphone:', error);
-        }
-      } else {
-        mediaRecorder.stop();
-        voiceBtn.classList.remove('recording');
-      }
-    });
-
-    // Format timestamp
-    function formatTime(timestamp) {
-      const date = new Date(timestamp);
-      return date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+      nextUpload();
     }
 
-    // Format file size
-    function formatSize(bytes) {
-      if (bytes < 1024) return bytes + ' B';
-      if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-      return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-    }
-
-    // Add message to UI
-    function addMessage(data, isOwn = false) {
-      const messageDiv = document.createElement('div');
-      messageDiv.className = `message ${isOwn ? 'own' : ''}`;
-      
-      let content = '';
-      
-      if (data.type === 'message') {
-        content = `
-          <div class="message-content">
-            <div class="message-header">
-              <span class="username">${data.username}</span>
-              <span class="timestamp">${formatTime(data.timestamp)}</span>
-            </div>
-            <div class="message-text">${escapeHtml(data.message)}</div>
-          </div>
-        `;
-      } else if (data.type === 'image') {
-        content = `
-          <div class="message-content">
-            <div class="message-header">
-              <span class="username">${data.username}</span>
-              <span class="timestamp">${formatTime(data.timestamp)}</span>
-            </div>
-            <img src="${data.imageData}" class="message-image" onclick="showImagePreview('${data.imageData}')">
-          </div>
-        `;
-      } else if (data.type === 'voice') {
-        content = `
-          <div class="message-content">
-            <div class="message-header">
-              <span class="username">${data.username}</span>
-              <span class="timestamp">${formatTime(data.timestamp)}</span>
-            </div>
-            <div class="message-voice">
-              <button class="voice-btn" onclick="playVoice(this, '${data.audioData}')">▶️</button>
-              <span class="voice-duration">${data.duration}"</span>
-            </div>
-          </div>
-        `;
-      } else if (data.type === 'file') {
-        content = `
-          <div class="message-content">
-            <div class="message-header">
-              <span class="username">${data.username}</span>
-              <span class="timestamp">${formatTime(data.timestamp)}</span>
-            </div>
-            <a href="${data.url}" download="${data.originalName}" class="message-file">
-              <span class="file-icon">📄</span>
-              <div class="file-info">
-                <div class="file-name">${data.originalName}</div>
-                <div class="file-size">${formatSize(data.size)}</div>
-              </div>
-            </a>
-          </div>
-        `;
-      }
-      
-      messageDiv.innerHTML = content;
-      messagesDiv.appendChild(messageDiv);
-      messagesDiv.scrollTop = messagesDiv.scrollHeight;
-    }
-
-    // Add system message
-    function addSystemMessage(text) {
-      const div = document.createElement('div');
-      div.className = 'system-message';
-      div.textContent = text;
-      messagesDiv.appendChild(div);
-      messagesDiv.scrollTop = messagesDiv.scrollHeight;
-    }
-
-    // Escape HTML
-    function escapeHtml(text) {
-      const div = document.createElement('div');
-      div.textContent = text;
-      return div.innerHTML;
-    }
-
-    // Show image preview
-    window.showImagePreview = (src) => {
-      const preview = document.createElement('div');
-      preview.className = 'image-preview';
-      preview.innerHTML = `
-        <button class="close-preview" onclick="this.parentElement.remove()">×</button>
-        <img src="${src}">
-      `;
-      preview.onclick = (e) => {
-        if (e.target === preview) preview.remove();
+    function nextUpload() {
+      if (uploading) return;
+      const job = queue.shift();
+      if (!job) return;
+      if (job.cancelled) return nextUpload();
+      uploading = true;
+      const { file, status, retry, bar, row } = job;
+      const xhr = job.xhr = new XMLHttpRequest();
+      const start = performance.now();
+      xhr.open('PUT', `/upload?name=${encodeURIComponent(file.name)}`);
+      xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+      xhr.responseType = 'json';
+      xhr.upload.onprogress = ({ loaded, total }) => {
+        const speed = loaded / ((performance.now() - start) / 1000);
+        bar.value = total ? loaded / total : 1;
+        status.textContent = `${Math.floor(bar.value * 100)}% · ${formatSize(speed)}/s · ${formatDuration((total - loaded) / speed)} left`;
       };
-      document.body.appendChild(preview);
+      xhr.onloadend = () => {
+        uploading = false;
+        if (xhr.status === 200) {
+          atBottom = true;
+          socket.emit('file', xhr.response.id);
+          row.remove();
+        } else if (!job.cancelled) {
+          status.textContent = xhr.response?.error || 'Upload failed';
+          bar.value = 0;
+          retry.hidden = false;
+        }
+        nextUpload();
+      };
+      xhr.send(file);
+    }
+    onbeforeunload = (e) => { if (uploading) e.preventDefault(); };
+
+    $('attach').onclick = () => $('picker').click();
+    $('picker').onchange = () => { sendFiles($('picker').files); $('picker').value = ''; };
+    onpaste = (e) => {
+      if (!e.clipboardData.files.length) return;
+      e.preventDefault();
+      sendFiles(e.clipboardData.files);
     };
 
-    // Play voice message
-    window.playVoice = (btn, audioData) => {
-      const audio = new Audio(audioData);
-      btn.textContent = '⏸️';
-      audio.play();
-      audio.onended = () => {
-        btn.textContent = '▶️';
-      };
+    // Drag and drop anywhere on the page
+    const hasFiles = (e) => e.dataTransfer.types.includes('Files');
+    const drop = $('drop');
+    ondragenter = (e) => { if (hasFiles(e)) drop.hidden = false; };
+    ondragover = (e) => { if (hasFiles(e)) e.preventDefault(); };
+    drop.ondragleave = () => { drop.hidden = true; };
+    ondrop = (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      drop.hidden = true;
+      const items = [...e.dataTransfer.items].filter((item) => item.kind === 'file');
+      const isFolder = (item) => item.webkitGetAsEntry()?.isDirectory;
+      if (items.some(isFolder)) notice('Folders can’t be sent. Zip them first.');
+      sendFiles(items.filter((item) => !isFolder(item)).map((item) => item.getAsFile()));
     };
 
-    // Socket events
-    socket.on('message history', (messages) => {
-      messages.forEach(msg => {
-        if (msg.type === 'system') {
-          addSystemMessage(msg.text);
-        } else {
-          addMessage(msg, false);
-        }
-      });
-    });
-
-    socket.on('chat message', (data) => {
-      const isOwn = data.username === username;
-      addMessage(data, isOwn);
-    });
-
-    socket.on('user joined', (data) => {
-      if (data.text) addSystemMessage(data.text);
-      userCount.textContent = ` • ${data.userCount} online`;
-    });
-
-    socket.on('user left', (data) => {
-      if (data.text) addSystemMessage(data.text);
-      userCount.textContent = ` • ${data.userCount} online`;
-      typingUsers.delete(data.username);
-      updateTypingIndicator();
-    });
-
-    socket.on('user typing', (data) => {
-      if (data.isTyping) {
-        typingUsers.add(data.username);
-      } else {
-        typingUsers.delete(data.username);
+    // --- Voice: browsers only allow the microphone on localhost or HTTPS ---
+    let recorder;
+    $('mic').hidden = !navigator.mediaDevices || !window.MediaRecorder;
+    $('mic').onclick = async () => {
+      if (recorder?.state === 'recording') return recorder.stop();
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const chunks = [];
+        recorder = new MediaRecorder(stream);
+        recorder.ondataavailable = (e) => chunks.push(e.data);
+        recorder.onstop = () => {
+          stream.getTracks().forEach((track) => track.stop());
+          $('mic').classList.remove('recording');
+          const type = recorder.mimeType.split(';')[0];
+          sendFiles([new File(chunks, `voice.${type.split('/')[1]}`, { type })]);
+        };
+        recorder.start();
+        $('mic').classList.add('recording');
+      } catch {
+        notice('Can’t use the microphone. Check the browser’s permission.');
       }
-      updateTypingIndicator();
-    });
-
-    messageInput.focus();
+    };
   </script>
 </body>
 </html>

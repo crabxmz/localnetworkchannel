@@ -1,208 +1,99 @@
 const express = require('express');
+const { Server } = require('socket.io');
 const http = require('http');
-const socketIo = require('socket.io');
 const path = require('path');
 const os = require('os');
-const multer = require('multer');
 const fs = require('fs');
+const { pipeline } = require('stream/promises');
+const { randomUUID } = require('crypto');
+
+const PORT = process.env.PORT || 3000;
+const MAX_FILE_SIZE = 10 * 1024 ** 3; // 10 GB
+const MAX_MESSAGES = 100;
+// Not os.tmpdir(): on many Linux systems that is RAM, too small for 10 GB files.
+const FILE_DIR = path.resolve(process.env.UPLOAD_DIR || __dirname, `lan-chat-files-${PORT}`);
 
 const app = express();
 const server = http.createServer(app);
-const io = socketIo(server, {
-  maxHttpBufferSize: 50e6 // 50MB
-});
+const io = new Server(server, { maxHttpBufferSize: 50e6 });
+server.requestTimeout = 0; // Node's default aborts any upload that takes over 5 minutes
 
-const PORT = 3000;
+const files = new Map(); // id -> { id, name, size, type }
+const history = [];
+let lastId = Date.now(); // keeps ids increasing across restarts
 
-// Create tmp directory if it doesn't exist
-const tmpDir = path.join(os.tmpdir(), 'local-chat-files');
-if (!fs.existsSync(tmpDir)) {
-  fs.mkdirSync(tmpDir, { recursive: true });
-}
+app.use(express.static(path.join(__dirname, 'public')));
 
-// Configure multer for file uploads
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, tmpDir);
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    cb(null, uniqueSuffix + '-' + file.originalname);
+// The request body is the file itself, streamed straight to disk.
+app.put('/upload', async (req, res) => {
+  const fail = (status, error) => res.status(status).set('Connection', 'close').json({ error });
+  const size = Number(req.headers['content-length']); // Node rejects bodies that don't match this
+  if (Number.isNaN(size)) return fail(411, 'Missing file size');
+  if (size > MAX_FILE_SIZE) return fail(413, 'File is larger than 10 GB');
+
+  const id = randomUUID();
+  const target = path.join(FILE_DIR, id);
+  try {
+    const disk = await fs.promises.statfs(FILE_DIR);
+    if (size > disk.bavail * disk.bsize) return fail(507, 'Server disk is full');
+    await pipeline(req, fs.createWriteStream(target));
+  } catch (error) {
+    fs.rm(target, { force: true }, () => {});
+    if (!res.destroyed) fail(500, 'Upload failed');
+    return;
   }
+  const type = /^[\w.+-]+\/[\w.+-]+/.exec(req.headers['content-type'])?.[0] || 'application/octet-stream';
+  files.set(id, { id, name: String(req.query.name || 'file'), size, type });
+  res.json({ id });
 });
 
-const upload = multer({ 
-  storage,
-  limits: { fileSize: 50 * 1024 * 1024 } // 50MB limit
+// Always sent as an attachment, so an uploaded HTML file can't run as a page of this app.
+app.get('/files/:id', (req, res) => {
+  const file = files.get(req.params.id);
+  if (!file) return res.status(404).send('This file is no longer available');
+  res.type(file.type).set('X-Content-Type-Options', 'nosniff');
+  res.download(file.id, file.name, { root: FILE_DIR });
 });
 
-// Serve static files
-app.use(express.static('public'));
-app.use('/files', express.static(tmpDir));
-
-// File upload endpoint
-app.post('/upload', upload.single('file'), (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ error: 'No file uploaded' });
-  }
-  
-  res.json({
-    filename: req.file.filename,
-    originalName: req.file.originalname,
-    size: req.file.size,
-    url: `/files/${req.file.filename}`
-  });
-});
-
-// Store active users and message cache
-const users = new Map();
-const messageCache = []; // Keep last 100 messages
-const MAX_MESSAGES = 100;
-
-// Add message to cache
-function addToCache(message) {
-  messageCache.push(message);
-  if (messageCache.length > MAX_MESSAGES) {
-    messageCache.shift();
+function post(message) {
+  message = { ...message, id: ++lastId, time: Date.now() };
+  io.emit('message', message);
+  history.push(message);
+  if (history.length > MAX_MESSAGES) {
+    const { file } = history.shift();
+    if (file && files.delete(file.id)) fs.rm(path.join(FILE_DIR, file.id), { force: true }, () => {});
   }
 }
 
 io.on('connection', (socket) => {
-  console.log('New connection:', socket.id);
+  const { id: from, name } = socket.handshake.auth;
+  const user = `${String(name || 'Guest').slice(0, 40)} (${socket.handshake.address.replace('::ffff:', '')})`;
+  const announce = (action) => io.emit('system', { text: `${user} ${action}`, online: io.sockets.sockets.size });
 
-  // Handle user joining
-  socket.on('join', (username) => {
-    const clientIP = socket.handshake.address.replace('::ffff:', '');
-    const userWithIP = `${username} (${clientIP})`;
-    users.set(socket.id, userWithIP);
-    
-    // Send message history to new user
-    socket.emit('message history', messageCache);
-    
-    // Notify all users
-    const joinMessage = {
-      type: 'system',
-      text: `${userWithIP} join chat`,
-      userCount: users.size,
-      timestamp: Date.now()
-    };
-    io.emit('user joined', joinMessage);
-    addToCache(joinMessage);
-    
-    // Send current user list to the new user
-    socket.emit('user list', Array.from(users.values()));
-    
-    console.log(`${userWithIP} joined. Total users: ${users.size}`);
+  socket.emit('init', { history, maxFileSize: MAX_FILE_SIZE });
+  announce('joined');
+
+  socket.on('text', (text) => {
+    if (typeof text === 'string' && text.trim()) post({ from, user, text });
   });
-
-  // Handle chat messages
-  socket.on('chat message', (msg) => {
-    const username = users.get(socket.id);
-    if (username) {
-      const message = {
-        type: 'message',
-        username,
-        message: msg,
-        timestamp: Date.now()
-      };
-      io.emit('chat message', message);
-      addToCache(message);
-    }
+  socket.on('file', (id) => {
+    if (files.has(id)) post({ from, user, file: files.get(id) });
   });
-
-  // Handle image messages
-  socket.on('image message', (data) => {
-    const username = users.get(socket.id);
-    if (username) {
-      const message = {
-        type: 'image',
-        username,
-        imageData: data.imageData,
-        timestamp: Date.now()
-      };
-      io.emit('chat message', message);
-      addToCache(message);
-    }
-  });
-
-  // Handle file messages
-  socket.on('file message', (data) => {
-    const username = users.get(socket.id);
-    if (username) {
-      const message = {
-        type: 'file',
-        username,
-        filename: data.filename,
-        originalName: data.originalName,
-        size: data.size,
-        url: data.url,
-        timestamp: Date.now()
-      };
-      io.emit('chat message', message);
-      addToCache(message);
-    }
-  });
-
-  // Handle voice messages
-  socket.on('voice message', (data) => {
-    const username = users.get(socket.id);
-    if (username) {
-      const message = {
-        type: 'voice',
-        username,
-        audioData: data.audioData,
-        duration: data.duration,
-        timestamp: Date.now()
-      };
-      io.emit('chat message', message);
-      addToCache(message);
-    }
-  });
-
-  // Handle user typing
-  socket.on('typing', (isTyping) => {
-    const username = users.get(socket.id);
-    if (username) {
-      socket.broadcast.emit('user typing', { username, isTyping });
-    }
-  });
-
-  // Handle disconnect
+  socket.on('typing', (on) => socket.broadcast.emit('typing', { user, on }));
   socket.on('disconnect', () => {
-    const userWithIP = users.get(socket.id);
-    if (userWithIP) {
-      users.delete(socket.id);
-      const leaveMessage = {
-        type: 'system',
-        text: `${userWithIP} leave chat`,
-        userCount: users.size,
-        timestamp: Date.now()
-      };
-      io.emit('user left', leaveMessage);
-      addToCache(leaveMessage);
-      console.log(`${userWithIP} left. Total users: ${users.size}`);
-    }
+    io.emit('typing', { user, on: false });
+    announce('left');
   });
 });
 
-// Get local IP address
-function getLocalIP() {
-  const interfaces = os.networkInterfaces();
-  for (let iface in interfaces) {
-    for (let alias of interfaces[iface]) {
-      if (alias.family === 'IPv4' && !alias.internal) {
-        return alias.address;
-      }
-    }
-  }
-  return 'localhost';
-}
-
 server.listen(PORT, '0.0.0.0', () => {
-  const localIP = getLocalIP();
-  console.log('=================================');
-  console.log(`local addr: http://localhost:${PORT}`);
-  console.log(`local netowrk: http://${localIP}:${PORT}`);
-  console.log(`tmp file: ${tmpDir}`);
-  console.log('=================================\n');
+  // History doesn't survive a restart, so files from the last run are unreachable.
+  fs.rmSync(FILE_DIR, { recursive: true, force: true });
+  fs.mkdirSync(FILE_DIR, { recursive: true });
+
+  console.log(`Local:   http://localhost:${PORT}`);
+  for (const { family, internal, address } of Object.values(os.networkInterfaces()).flat()) {
+    if (family === 'IPv4' && !internal) console.log(`Network: http://${address}:${PORT}`);
+  }
+  console.log(`Files:   ${FILE_DIR}`);
 });
